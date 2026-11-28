@@ -35,6 +35,7 @@ import socket
 import ssl
 import sys
 import time
+from collections import deque
 from contextlib import contextmanager
 import queue
 import threading
@@ -45,7 +46,7 @@ from pathlib import Path
 from typing import Any, Callable, Iterable, Protocol
 from urllib.parse import urljoin, urlparse
 
-ENGINE_VERSION = "1.1.2"
+ENGINE_VERSION = "1.1.3"
 
 
 class EngineError(RuntimeError):
@@ -644,6 +645,10 @@ INTERACTIVE_TYPES = {
 # Read for context, not for acting.
 CONTEXT_TYPES = {"Text", "Header", "HeaderItem", "StatusBar", "TitleBar", "ToolTip", "Group", "Pane", "Window"}
 SKIP_TYPES = {"ScrollBar", "Thumb", "TitleBar"}
+UI_TREE_MAX_DEPTH = 40
+UI_TREE_MAX_NODES = 6000
+UI_TEXT_FIRST = 20
+UI_TEXT_LAST = 40
 
 MAX_UI_STEPS = 30
 UI_OPS = ("click", "set_value", "type", "toggle", "check", "uncheck", "select", "expand", "collapse", "focus", "keys", "wait_for")
@@ -781,11 +786,14 @@ def walk(root: UiNode, max_depth: int, max_nodes: int) -> Iterable[tuple[UiNode,
             stack.append((child, depth + 1))
 
 
-def snapshot_window(session: UiSession, window: UiNode, query: str = "", limit: int = 150, max_depth: int = 25,
-                    max_nodes: int = 4000, include_text: bool = True) -> dict[str, Any]:
+def snapshot_window(session: UiSession, window: UiNode, query: str = "", limit: int = 150,
+                    max_depth: int = UI_TREE_MAX_DEPTH, max_nodes: int = UI_TREE_MAX_NODES,
+                    include_text: bool = True) -> dict[str, Any]:
     words = _clean(query, 200).lower().split()
     elements: list[dict[str, Any]] = []
-    texts: list[str] = []
+    first_texts: list[str] = []
+    last_texts: deque[str] = deque(maxlen=UI_TEXT_LAST)
+    text_count = 0
     total = 0
     for node, depth in walk(window, max_depth, max_nodes):
         if node is window:
@@ -805,11 +813,17 @@ def snapshot_window(session: UiSession, window: UiNode, query: str = "", limit: 
             total += 1
             if len(elements) < limit:
                 elements.append(item)
-        elif include_text and kind in ("Text", "Header", "HeaderItem", "StatusBar") and node.name and len(texts) < 60:
+        elif include_text and kind in ("Text", "Header", "HeaderItem", "StatusBar") and node.name:
             text = _clean(node.name, 160)
             if not words or all(word in text.lower() for word in words):
-                texts.append(text)
-    return {"elements": elements, "texts": texts, "total": total, "truncated": total > len(elements)}
+                text_count += 1
+                if len(first_texts) < UI_TEXT_FIRST:
+                    first_texts.append(text)
+                else:
+                    last_texts.append(text)
+    return {"elements": elements, "texts": first_texts + list(last_texts),
+            "omitted_texts": text_count - len(first_texts) - len(last_texts),
+            "total": total, "truncated": total > len(elements)}
 
 
 def format_ui_snapshot(info: dict[str, Any], data: dict[str, Any], query: str = "") -> str:
@@ -818,7 +832,10 @@ def format_ui_snapshot(info: dict[str, Any], data: dict[str, Any], query: str = 
     lines.append(f"Controls{' matching ' + repr(query) if query else ''}: {shown} shown of {total}" + (" (narrow with query=...)" if shown < total else ""))
     lines.extend(format_ui_element(item) for item in data["elements"])
     if data.get("texts"):
-        lines.append("Text: " + " · ".join(data["texts"]))
+        texts = data["texts"]
+        if omitted := data.get("omitted_texts"):
+            texts = texts[:UI_TEXT_FIRST] + [f"… ({omitted} text entries omitted) …"] + texts[UI_TEXT_FIRST:]
+        lines.append("Text: " + " · ".join(texts))
     return "\n".join(lines)
 
 
@@ -946,7 +963,8 @@ def redact_ui_steps(raw_steps: Any) -> Any:
     ]
 
 
-def find_control(session: UiSession, window: UiNode, target: dict[str, Any] | str, max_nodes: int = 6000) -> UiNode:
+def find_control(session: UiSession, window: UiNode, target: dict[str, Any] | str,
+                 max_nodes: int = UI_TREE_MAX_NODES) -> UiNode:
     if isinstance(target, str):
         node = session.nodes_by_ref.get(target)
         if node is None:
@@ -954,7 +972,7 @@ def find_control(session: UiSession, window: UiNode, target: dict[str, Any] | st
         return node
     nth = int(target.get("nth", 0))
     seen = 0
-    for node, _ in walk(window, 40, max_nodes):
+    for node, _ in walk(window, UI_TREE_MAX_DEPTH, max_nodes):
         if node is window:
             continue
         if _locator_matches(node, target):
