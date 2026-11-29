@@ -46,7 +46,7 @@ from pathlib import Path
 from typing import Any, Callable, Iterable, Protocol
 from urllib.parse import urljoin, urlparse
 
-ENGINE_VERSION = "1.1.3"
+ENGINE_VERSION = "1.1.4"
 
 
 class EngineError(RuntimeError):
@@ -1816,7 +1816,7 @@ class BrowserSession:
         except EngineError as exc:
             return self._refuse(route, url, str(exc))
         try:
-            response = route.fetch(max_redirects=0)
+            response = route.fetch(max_redirects=0, timeout=self.settings.navigation_timeout_ms)
         except Exception as exc:
             return self._refuse(route, url, f"could not be fetched ({str(exc).splitlines()[0][:120]})")
         location = response.headers.get("location")
