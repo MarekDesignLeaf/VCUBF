@@ -120,5 +120,46 @@ class HostSettings(unittest.TestCase):
             guard("https://shop.blocked.example/")
 
 
+
+class GuardedNavigationBudget(unittest.TestCase):
+    def test_guarded_fetch_uses_navigation_timeout_and_checks_redirect(self):
+        from unittest.mock import Mock
+        settings = pc_engine.EngineSettings(navigation_timeout_ms=20000)
+        settings.check_url = Mock()
+        settings.check_extra = Mock()
+        session = pc_engine.BrowserSession(settings)
+        page = Mock()
+        session._owned.append(page)
+        request = Mock()
+        request.frame.page = page
+        request.url = "https://example.org/start"
+        request.is_navigation_request.return_value = True
+        route = Mock()
+        response = route.fetch.return_value
+        response.status = 302
+        response.headers = {"location": "/next"}
+        session._route_checked(route, request)
+        route.fetch.assert_called_once_with(max_redirects=0, timeout=20000)
+        settings.check_url.assert_any_call("https://example.org/start")
+        settings.check_url.assert_any_call("https://example.org/next")
+        route.fulfill.assert_called_once_with(response=response)
+
+    def test_guarded_fetch_still_refuses_failed_policy_before_network(self):
+        from unittest.mock import Mock
+        settings = pc_engine.EngineSettings()
+        settings.check_url = Mock(side_effect=pc_engine.EngineError("blocked"))
+        session = pc_engine.BrowserSession(settings)
+        page = Mock()
+        session._owned.append(page)
+        request = Mock()
+        request.frame.page = page
+        request.url = "https://example.org/"
+        request.is_navigation_request.return_value = True
+        route = Mock()
+        session._route_checked(route, request)
+        route.fetch.assert_not_called()
+        route.abort.assert_called_once_with("blockedbyclient")
+
+
 if __name__ == "__main__":
     unittest.main()
