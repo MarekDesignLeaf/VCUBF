@@ -1,6 +1,6 @@
 {
   "engine": "pc_engine.py",
-  "version": "1.1.3",
-  "sha256": "e9c5a071869cc82113a34998c906daeecef1986905309ac88249fa6014d929aa",
+  "version": "1.1.4",
+  "sha256": "80404bd03036807d7b4a104a342deb548ec8841c689a38cc9de04cd749f2bb90",
   "canonical": "MarekDesignLeaf/VCUBF windows-companion/pc-control/server/pc_engine.py"
 }
