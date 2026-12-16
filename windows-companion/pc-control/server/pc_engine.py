@@ -46,7 +46,7 @@ from pathlib import Path
 from typing import Any, Callable, Iterable, Protocol
 from urllib.parse import urljoin, urlparse
 
-ENGINE_VERSION = "1.1.4"
+ENGINE_VERSION = "1.1.5"
 
 
 class EngineError(RuntimeError):
@@ -1679,6 +1679,7 @@ class BrowserSession:
                 try:
                     self._browser = self._pw.chromium.connect_over_cdp(
                         settings.endpoint(),
+                        no_defaults=True,  # Preserve the owner's browser download settings.
                         timeout=2500 if settings.mode == "auto" else settings.cdp_connect_timeout_ms)
                     self.context = self._browser.contexts[0] if self._browser.contexts else self._browser.new_context()
                     self.mode = "cdp"
